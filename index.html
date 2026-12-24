@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<title>FotoLimpia · Limpieza de metadatos</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:28px 5%;max-width:1060px;background:#f6f5ee;color:#153a34;font:16px/1.5 system-ui}
+header,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #ced6cd;padding-bottom:22px}strong{font-size:21px;letter-spacing:-1px}
+small{font-size:14px;color:#496660}header small{background:#dcecd9;padding:6px 13px;border-radius:22px}
+h1{font-size:clamp(36px,6vw,65px);letter-spacing:-.055em;line-height:1.04;margin:58px 0 16px}
+p{color:#496660;margin:0 0 28px;max-width:650px}
+section{background:white;border:2px dashed #9db8a7;border-radius:24px;padding:38px 16px;text-align:center}
+section.over{background:#e2f5cf;border-color:#153a34}
+button,a,select{font:inherit;border:0;border-radius:12px;padding:13px 22px;cursor:pointer;color:white;background:#154c40;text-decoration:none;font-weight:600}
+button:hover,a:hover{background:#226854}select,#again{background:#edf1eb;color:#153a34}
+svg{display:block;margin:auto auto 22px}section small{display:block;margin-top:14px}
+img{max-width:100%;max-height:42vh;border-radius:12px} .actions{justify-content:center;margin-top:20px}
+footer{margin-top:22px}#msg:empty{display:none}#msg{margin-top:15px;font-weight:600}
+[hidden]{display:none}
+@media(max-width:600px){h1{margin-top:24px}section{padding:18px 10px}.actions>*{width:100%}header{gap:4px}small{font-size:13px}img{max-height:30vh}}</style>
+<header><strong>◩ FotoLimpia</strong><small>● Solo en tu dispositivo</small></header>
+<main><h1>Tu foto sin metadatos</h1>
+<p>Crea una copia sin ubicación GPS, fecha de captura, datos de cámara ni historial de edición. Tu original queda intacto.</p>
+<section id="zone">
+<input hidden type="file" id="file" accept="image/jpeg,image/png,image/webp,.heic,.heif">
+<div id="start">
+<svg width="112" height="90" viewBox="0 0 112 90" fill="none" stroke="#154c40" stroke-width="3" stroke-linejoin="round"><rect x="11" y="20" width="72" height="55" rx="8" fill="#caed91" transform="rotate(-12 47 47)"/><g transform="rotate(7 63 48)"><rect x="25" y="19" width="74" height="58" rx="7" fill="#fff"/><circle cx="45" cy="36" r="6" fill="#ffcb70"/><path d="M26 65L46 49L58 59L77 38L98 60V70Q98 77 91 77H32Q26 77 26 70Z" fill="#88c6a9"/></g><path d="M92 0Q92 16 77 16Q92 16 92 32Q92 16 107 16Q92 16 92 0" fill="#ffcb70"/></svg>
+<button id="pick">Elegir foto</button>
+<small>JPG, PNG, WebP o HEIC compatible</small></div>
+<img hidden id="preview" alt="Vista previa de la copia limpia">
+<div role="status" id="msg"></div>
+<div class="actions" id="controls" hidden>
+<select id="format" aria-label="Formato de descarga"><option value="image/jpeg">JPG · Alta calidad</option><option value="image/png">PNG · Sin pérdida</option></select>
+<button hidden id="share">Compartir o guardar</button><a id="save" hidden>Descargar copia</a><button id="again">Otra foto</button></div>
+</section>
+<footer><small>Procesamiento local. La foto no se envía a ningún servidor.</small><small>Se conservan las dimensiones.</small></footer>
+<small>El JPG se vuelve a comprimir y usa fondo blanco para las transparencias. Para conservarlas, elige PNG.</small></main>
+<script>
+const $=id=>document.getElementById(id)
+let source,url,version=0,copyFile
+$('share').onclick=async()=>{
+ try{await navigator.share({files:[copyFile]})}
+ catch(e){if(e.name!=='AbortError')$('msg').textContent='Puedes usar Descargar copia o mantener pulsada la imagen.'}
+}
+$('pick').onclick=$('again').onclick=()=>$('file').click()
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)loadPhoto(f)}
+for(const name of ['dragover','dragleave','drop'])document.addEventListener(name,e=>{
+ e.preventDefault();$('zone').classList.toggle('over',name==='dragover')
+ if(name==='drop'&&e.dataTransfer.files.length)loadPhoto(e.dataTransfer.files[0])
+})
+function clearCopy(){ $("share").hidden=true;copyFile=null;
+ $('save').hidden=$('preview').hidden=true
+ $('save').removeAttribute('href');$('preview').removeAttribute('src')
+ if(url)URL.revokeObjectURL(url)
+}
+async function loadPhoto(f){
+ const token=++version
+ clearCopy();source?.close();source=null
+ $('controls').hidden=true;$('start').hidden=false;$('msg').textContent='Leyendo foto…'
+ try{
+ if(!/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name))throw Error()
+ const bitmap=await createImageBitmap(f,{imageOrientation:'from-image'})
+ if(token!==version){bitmap.close();return}
+ source=bitmap
+ $('format').value=/\.(png|webp)$/i.test(f.name)?'image/png':'image/jpeg'
+ $('controls').hidden=false;$('start').hidden=true
+ await convertPhoto()
+ }catch{if(token===version)$('msg').textContent='No se pudo abrir la foto. Prueba con un JPG o PNG compatible.'}
+}
+$('format').onchange=convertPhoto
+async function convertPhoto(){
+ const token=++version,type=$('format').value,jpg=type==='image/jpeg'
+ clearCopy();$('msg').textContent='Creando copia…'
+ const c=document.createElement('canvas')
+ try{
+ c.width=source.width;c.height=source.height
+ const ctx=c.getContext('2d')
+ if(jpg){ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height)}
+ ctx.drawImage(source,0,0)
+ const blob=await new Promise(resolve=>c.toBlob(resolve,type,.97))
+ if(token!==version)return
+ if(!blob||blob.type!==type)throw Error()
+ url=URL.createObjectURL(blob)
+ $('preview').src=$('save').href=url
+ $('save').download='foto-limpia.'+(jpg?'jpg':'png')
+$('save').hidden=$('preview').hidden=false
+copyFile=new File([blob],$('save').download,{type})
+ try{$('share').hidden=!navigator.canShare?.({files:[copyFile]})}catch{}
+ $('msg').textContent='Copia lista · '+c.width+' × '+c.height+' px · '+(blob.size/1048576).toLocaleString('es',{maximumFractionDigits:2})+' MB'
+ }catch{if(token===version)$('msg').textContent='No se pudo crear la copia. Prueba con una foto más pequeña.'}
+ finally{c.width=c.height=0}
+}
+</script></html>
+
